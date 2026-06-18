@@ -1,36 +1,235 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 🧠 AI Image Intelligence Pipeline
 
-## Getting Started
+A serverless AI-powered image analysis app built on AWS. Upload any image and get instant analysis — objects, faces, emotions, text, and receipt line items — all in under 5 seconds.
 
-First, run the development server:
+![Stack](https://img.shields.io/badge/AWS-Lambda-orange) ![Stack](https://img.shields.io/badge/AWS-Rekognition-blue) ![Stack](https://img.shields.io/badge/Next.js-15-black) ![Stack](https://img.shields.io/badge/Cost-$0-green)
+
+---
+
+## ✨ What it does
+
+Upload any image and the pipeline automatically:
+
+- **Detects objects & scenes** — labels everything visible with confidence scores
+- **Reads faces** — estimates age range, dominant emotion, gender, smile
+- **Extracts text** — reads any words visible in the image
+- **Parses receipts** — extracts line items and amounts from receipts/invoices
+- **Moderates content** — flags unsafe or explicit content automatically
+
+The Lambda function acts as an **AI agent** — it branches conditionally based on what Rekognition finds. If text is detected, it automatically fires a Textract call to extract structured data.
+
+---
+
+## 🏗️ Architecture
+User uploads image
+
+↓
+
+API Gateway → Lambda (presign) → S3 presigned URL
+
+↓
+
+Browser PUT → S3 bucket
+
+↓
+
+S3 event trigger → Lambda orchestrator
+
+↓
+
+┌─────────────────────────────────────┐
+
+│  Parallel Rekognition calls         │
+
+│  • DetectLabels                     │
+
+│  • DetectFaces                      │
+
+│  • DetectText                       │
+
+│  • DetectModerationLabels           │
+
+└─────────────────────────────────────┘
+
+↓ (if text found)
+
+Textract → extract line items
+↓
+
+DynamoDB ← store aggregated results
+
+↓
+
+API Gateway → GET /analysis/{id}
+
+↓
+
+Next.js frontend → render analysis card
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | Next.js 15, TypeScript, Tailwind CSS |
+| API | AWS API Gateway (HTTP API) |
+| Compute | AWS Lambda (Node.js 20) |
+| Computer Vision | AWS Rekognition |
+| Document AI | AWS Textract (conditional) |
+| Database | AWS DynamoDB (on-demand) |
+| Storage | AWS S3 |
+| Auth | IAM Roles + Presigned URLs |
+| Hosting | Vercel (frontend) |
+
+---
+
+## 💰 Cost
+
+**$0** — entirely within AWS free tier:
+
+| Service | Free tier |
+|---|---|
+| Lambda | 1M requests/month |
+| Rekognition | 5,000 images/month |
+| Textract | 1,000 pages/month |
+| DynamoDB | 25GB + 200M requests |
+| S3 | 5GB storage |
+| API Gateway | 1M requests/month |
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+- AWS account
+- Node.js 18+
+- npm or yarn
+
+### 1. Clone the repo
+
+```bash
+git clone https://github.com/s17anushka/image-intelligence.git
+cd image-intelligence
+```
+
+### 2. Install dependencies
+
+```bash
+npm install
+```
+
+### 3. Set up AWS infrastructure
+
+You need to create the following AWS resources:
+
+**S3 Bucket**
+Name: image-intelligence-uploads
+
+Region: us-east-1
+
+Block public access: ON
+
+CORS: allow PUT/POST/GET from your domain
+
+**DynamoDB Table**
+
+**IAM Role** — `image-intelligence-lambda-role` with:
+- `AmazonRekognitionFullAccess`
+- `AmazonTextractFullAccess`
+- `AmazonDynamoDBFullAccess`
+- `AmazonS3ReadOnlyAccess`
+- `AWSLambdaBasicExecutionRole`
+
+**Lambda Functions**
+- `image-intelligence-orchestrator` — triggered by S3, runs Rekognition + Textract
+- `image-intelligence-api-handler` — handles presign + DynamoDB fetch
+
+**API Gateway (HTTP API)**
+- `POST /presign`
+- `GET /analysis/{imageId}`
+- `GET /{proxy+}`
+- `OPTIONS /{proxy+}`
+
+### 4. Configure environment
+
+Create `.env.local`:
+
+```bash
+NEXT_PUBLIC_API_URL=https://YOUR_API_ID.execute-api.us-east-1.amazonaws.com
+```
+
+### 5. Run locally
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 📁 Project Structure
 
-## Learn More
+image-intelligence/
 
-To learn more about Next.js, take a look at the following resources:
+├── src/
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+│   └── app/
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+│       ├── page.tsx          # Main upload + results UI
 
-## Deploy on Vercel
+│       ├── layout.tsx        # Root layout
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+│       └── globals.css       # Global styles
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+├── .env.local                # API URL (not committed)
+
+├── next.config.ts            # Next.js config
+
+└── package.json
+
+---
+
+## 🔑 Key Design Decisions
+
+**Presigned URLs** — The browser uploads directly to S3 without going through the API. This keeps Lambda fast and avoids large payload limits.
+
+**Parallel Rekognition calls** — All 4 detection calls run via `Promise.all()`, keeping total analysis time under 2–3 seconds.
+
+**Conditional Textract** — Textract only fires when `DetectText` finds more than 3 words with >80% confidence. This saves cost and latency on non-document images.
+
+**Single DynamoDB item** — All results stored in one item per image. Reads are single `GetItem` calls — fast and cheap.
+
+---
+
+## 📸 Supported Image Types
+
+- JPEG, PNG, WEBP
+- Photos, portraits, landscapes
+- Product images and logos  
+- Receipts and invoices
+- Documents with text
+- Any image up to 5MB
+
+---
+
+## 🧩 Extending the Pipeline
+
+Ideas for next steps:
+- [ ] Add image history (list past analyses)
+- [ ] Support PDF documents via Textract
+- [ ] Add object bounding box overlay on the image
+- [ ] Export analysis as PDF report
+- [ ] Add authentication with AWS Cognito
+- [ ] Support video analysis with Rekognition Video
+
+---
+
+## 📄 License
+
+MIT
+
+---
+
+Built with ❤️ using AWS Serverless + Next.js
